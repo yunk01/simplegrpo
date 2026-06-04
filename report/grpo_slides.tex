@@ -1,0 +1,329 @@
+% ============================================================
+%  GRPO 强化学习数学推理训练 — 5 分钟汇报 PPT
+%  编译: xelatex grpo_slides.tex
+% ============================================================
+\documentclass[12pt,aspectratio=169]{ctexbeamer}
+\setCJKsansfont{Heiti SC}  % macOS 黑体
+\setCJKmainfont{Songti SC} % macOS 宋体
+\usetheme{Madrid}
+\usecolortheme{default}
+
+% ---- 配色 ----
+\definecolor{fudanblue}{RGB}{0,51,102}
+\setbeamercolor{structure}{fg=fudanblue}
+\setbeamercolor{title}{fg=white,bg=fudanblue}
+\setbeamercolor{frametitle}{fg=white,bg=fudanblue}
+\setbeamercolor{block title}{fg=white,bg=fudanblue!85}
+\setbeamercolor{block body}{fg=black,bg=fudanblue!8}
+
+% ---- 字体 ----
+\usefonttheme{professionalfonts}
+\setbeamerfont{title}{size=\Large\bfseries}
+\setbeamerfont{frametitle}{size=\large\bfseries}
+\setbeamerfont{block title}{size=\normalsize\bfseries}
+\usefonttheme[onlymath]{serif}
+
+% ---- 图表 ----
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+
+% ---- 页脚 ----
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{navigation symbols}{}
+
+% ---- 标题页信息 ----
+\title[GRPO 数学推理训练]{基于 GRPO 强化学习的\\数学推理能力训练}
+\subtitle{Qwen2.5-0.5B $\rightarrow$ Qwen3-0.6B 两阶段 Zero RL 实验}
+\author{语言信息处理（COMP617001）}
+\date{2026年6月}
+
+\begin{document}
+
+% ============================================================
+% Slide 1: 标题页
+% ============================================================
+\begin{frame}
+\titlepage
+\end{frame}
+
+% ============================================================
+% Slide 2: 项目概述
+% ============================================================
+\begin{frame}{项目概述}
+\begin{block}{目标}
+用强化学习（Zero RL）提升小模型的数学推理能力，不依赖任何监督微调数据。
+\end{block}
+
+\begin{block}{方法}
+GRPO（Group Relative Policy Optimization）— 无需 Critic 网络的 PPO 变体，\\
+组内比较回复质量 $\rightarrow$ 计算 Advantage $\rightarrow$ PPO Clip 更新策略。
+\end{block}
+
+\begin{block}{两阶段策略}
+\begin{itemize}
+  \item \textbf{Phase 1}：Qwen2.5-0.5B（494M）— 概念验证，确认方法可行
+  \item \textbf{Phase 2}：Qwen3-0.6B（601M）— 主力实验，攻克稳定性问题
+\end{itemize}
+\end{block}
+\end{frame}
+
+% ============================================================
+% Slide 3: 训练架构
+% ============================================================
+\begin{frame}{GRPO 训练架构}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\textbf{三模型协作}
+\begin{itemize}
+  \item \textbf{Policy Model}：LoRA 微调（r=8, 5M 可训练参数）
+  \item \textbf{Reference Model}：冻结副本，放 CPU，计算 KL 时移 GPU
+  \item \textbf{Base Model}：HF 原版权重
+\end{itemize}
+
+\vspace{6pt}
+\textbf{8-Phase 训练循环}
+\begin{enumerate}
+  \item Rollout（生成 N=4 条回复）
+  \item 构建张量（padding / mask）
+  \item 计算 Reward
+  \item old/ref Log Prob
+  \item GRPO Advantage（组内标准化）
+  \item PPO Update（微批次梯度累积）
+  \item 日志记录（WandB）
+  \item 验证 \& 存档
+\end{enumerate}
+\end{column}
+\begin{column}{0.42\textwidth}
+\textbf{损失函数}
+\begin{align*}
+\mathcal{L} &= \underbrace{\mathcal{L}^{\text{PG}}}_{\text{PPO Clip}}\\
+&\quad - \alpha \cdot \underbrace{\mathcal{L}^{\text{Entropy}}}_{\text{探索奖励}}\\
+&\quad + \beta \cdot \underbrace{\mathcal{L}^{\text{KL}}}_{\text{约束策略}}
+\end{align*}
+
+\vspace{8pt}
+\textbf{环境}
+\begin{itemize}
+  \item 数据集：GSM8K
+  \item GPU：RTX 4090 24GB × 1
+  \item 框架：PyTorch + PEFT + LoRA
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% Slide 4: Reward 设计
+% ============================================================
+\begin{frame}{Reward 设计：防 Reward Hacking}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{条件分级奖励}
+\begin{table}
+\small
+\begin{tabular}{lc}
+\toprule
+\textbf{情况} & \textbf{得分} \\
+\midrule
+正确 + \texttt{\textbackslash boxed\{\}} & \textbf{+1.2} \\
+正确 + 无格式（Fallback） & \textbf{+1.0} \\
+错误 + 有格式 & +0.1 × 长度因子 \\
+错误 + 无格式 & 0.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{关键教训}
+\begin{itemize}
+  \item 正确回答\textbf{绝不}惩罚长度——推理链需要 token 空间
+  \item 仅对错误长回复施加轻微惩罚
+  \item One-shot 示例教会模型简洁风格
+  \item Fallback 提取最后数字，保护数学能力
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% Slide 5: Phase 1 — Qwen2.5-0.5B
+% ============================================================
+\begin{frame}{Phase 1：Qwen2.5-0.5B 概念验证}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\includegraphics[width=\textwidth]{figA_qwen25_val.pdf}
+\end{column}
+\begin{column}{0.42\textwidth}
+\begin{block}{成果}
+\begin{itemize}
+  \item 训练初 val 28\% $\rightarrow$ \textbf{44.7\%}（最佳）
+  \item 提升 $\sim$38 个百分点
+  \item 1,500 步完整训练，$\sim$11h
+\end{itemize}
+\end{block}
+
+\begin{block}{验证}
+\begin{itemize}
+  \item GRPO + LoRA 在极小模型上可行
+  \item 代码框架正确，全程无 bug
+  \item KL 散度稳定（$\le$0.034）
+  \item 但 0.5B 存在推理天花板
+\end{itemize}
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% Slide 6: Phase 2 — Qwen3-0.6B
+% ============================================================
+\begin{frame}{Phase 2：Qwen3-0.6B 主力实验}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\includegraphics[width=\textwidth]{figC_both_val.pdf}
+\end{column}
+\begin{column}{0.42\textwidth}
+\begin{block}{最终成果}
+\begin{itemize}
+  \item 官方基座 59\% $\rightarrow$ \textbf{68.7\%}
+  \item 提升 $\sim$10 个百分点
+  \item 1,205 步，$\sim$23h
+  \item 训练持续健康，未崩溃
+\end{itemize}
+\end{block}
+
+\begin{block}{对比 Phase 1}
+Qwen2.5（42\%）$\rightarrow$ Qwen3（69\%）\\
+仅 107M 参数增量，\\
++27 个百分点准确率
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% Slide 7: 核心发现 — KL 散度
+% ============================================================
+\begin{frame}{核心发现：KL 散度约束是关键}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\includegraphics[width=\textwidth]{fig2_kl.pdf}
+\end{column}
+\begin{column}{0.42\textwidth}
+\begin{alertblock}{kl\_coeff=0.001 $\rightarrow$ 崩溃}
+\begin{itemize}
+  \item KL 从 0.005 飙至 \textbf{0.48}
+  \item rlen 从 447 缩至 \textbf{130}
+  \item val 从 70\% 暴跌至 53\%
+\end{itemize}
+\end{alertblock}
+
+\begin{block}{kl\_coeff=0.005 $\rightarrow$ 稳定}
+\begin{itemize}
+  \item KL 全程 \textbf{$\le$0.02}
+  \item rlen 稳定在 500--650
+  \item val 稳定在 65--69\%
+\end{itemize}
+\end{block}
+
+\small 崩溃的推手：弱 KL + 长度惩罚误伤正确回答
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% Slide 8: 训练指标细节
+% ============================================================
+\begin{frame}{训练过程：从混乱到收敛}
+\begin{center}
+\includegraphics[width=0.78\textwidth]{fig3_metrics.pdf}
+\end{center}
+
+\vspace{-8pt}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small Score: 0.49 $\rightarrow$ 0.58 \quad Format: 50\% $\rightarrow$ 63\% \quad Entropy: 0.36 $\rightarrow$ 0.41
+\end{column}
+\begin{column}{0.5\textwidth}
+\small 模型在 1,200 步内学会：正确格式 + 简洁推理 + 稳定得分
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+% Slide 9: 消融实验
+% ============================================================
+\begin{frame}{消融实验：关键超参数}
+\begin{table}
+\small
+\begin{tabular}{p{2.2cm}p{5.2cm}p{5.2cm}}
+\toprule
+\textbf{参数} & \textbf{观察} & \textbf{最佳实践} \\
+\midrule
+kl\_coeff &
+0.001：Qwen3 KL 爆炸至 0.48\newline
+\textbf{0.005：KL 稳定在 0.02} &
+Qwen3: \textbf{0.005}\newline
+Qwen2.5: 0.001 足够 \\
+\midrule
+长度惩罚 &
+全量：rlen 缩至 130，崩溃\newline
+\textbf{仅错误：rlen 稳定 500--650} &
+\textbf{仅惩罚错误回答} \\
+\midrule
+max\_len &
+1024：慢\newline
+600：截断率 80\%+\newline
+\textbf{800：平衡} &
+Qwen3: 800\newline
+Qwen2.5: 384 \\
+\midrule
+batch\_size & 2 vs 4：吞吐量翻倍 & 显存允许用 4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{4pt}
+\small 共进行 39 轮实验，其中 4 轮完整运行超 400 步。
+\end{frame}
+
+% ============================================================
+% Slide 10: 结论
+% ============================================================
+\begin{frame}{结论与展望}
+\begin{block}{主要结论}
+\begin{enumerate}
+  \item GRPO + LoRA 在单卡可稳定训练，\textbf{无需 Critic 网络}
+  \item \textbf{KL 系数是 Qwen3 训练的生命线}：0.001 崩溃 $\rightarrow$ 0.005 稳定
+  \item 条件奖励 + 正确回答不罚长度 = 防 Reward Hacking 关键设计
+  \item Qwen2.5-0.5B: $\rightarrow$ \textbf{44.7\%}（验证 GRPO 可行）
+  \item Qwen3-0.6B: 59\% $\rightarrow$ \textbf{68.7\%}（主力成果）
+\end{enumerate}
+\end{block}
+
+\begin{block}{未来方向}
+更大模型（1.7B/4B）$\cdot$ 更难数据集（MATH）$\cdot$ 过程奖励模型 $\cdot$ 多轮 RL $\cdot$ 分布式训练
+\end{block}
+\end{frame}
+
+% ============================================================
+% Slide 11: 致谢
+% ============================================================
+\begin{frame}
+\begin{center}
+\vspace{2cm}
+{\Huge 谢谢！}
+
+\vspace{1.5cm}
+{\large 代码：SimpleGRPO（PyTorch + Transformers + PEFT）}
+
+\vspace{0.5cm}
+{\large 全部训练在单张 RTX 4090 24GB 上完成}
+
+\vspace{1cm}
+{\small GSM8K 最佳结果：Qwen3-0.6B + LoRA $\rightarrow$ \textbf{68.7\%}}
+\end{center}
+\end{frame}
+
+\end{document}

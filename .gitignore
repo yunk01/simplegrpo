@@ -1,0 +1,35 @@
+# Checkpoints (model weights, ~300MB)
+checkpoints*/
+checkpoints-*/
+
+# WandB logs & runs
+wandb/
+
+# Compiled PDFs (LaTeX source is kept)
+*.pdf
+
+# Binary office files
+*.docx
+
+# Temp files
+.~*
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+
+# LaTeX auxiliary
+*.aux
+*.log
+*.out
+*.toc
+*.nav
+*.snm
+*.synctex.gz
+missfont.log
+
+# IDE
+.vscode/
+.idea/
